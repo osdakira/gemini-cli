@@ -108,11 +108,7 @@ export class WatsonxClientAdapter implements ContentGenerator {
   /**
    * テキスト生成 (ContentGenerator の generateContent に対応)
    */
-  async generateContent(params: any, _userPromptId: string): Promise<any> {
-    log(
-      `[Watsonx Debug] generateContent params: ${JSON.stringify(params, null, 2)}`,
-    );
-
+  private buildMessages(params: any): any[] {
     const messages = [
       { role: 'system', content: params['config']['systemInstruction'] },
       ...params['contents'].map((x: any) => ({
@@ -120,18 +116,11 @@ export class WatsonxClientAdapter implements ContentGenerator {
         content: x['parts'].map((p: any) => p['text']).join(''),
       })),
     ];
+    return messages;
+  }
 
-    // Gemini のパラメータを Watsonx にマッピング
+  private buildWatsonxParams(params: any): any {
     const config = params['config'] || {};
-
-    // Gemini の未サポートパラメータをログに記録
-    if (config['responseJsonSchema']) {
-      log(
-        `[Watsonx Debug] responseJsonSchema detailed schema is not fully supported by Watsonx API. Using simplified json_object mode instead.`,
-      );
-    }
-
-    // Gemini thinkingConfig を Watsonx パラメータにマッピング
     const thinkingConfig = config['thinkingConfig'];
     const includeReasoning =
       thinkingConfig?.includeThoughts !== undefined
@@ -142,47 +131,42 @@ export class WatsonxClientAdapter implements ContentGenerator {
         ? this.mapThinkingBudgetToReasoningEffort(thinkingConfig.thinkingBudget)
         : undefined;
 
-    if (thinkingConfig) {
-      log(
-        `[Watsonx Debug] Mapping thinkingConfig: includeReasoning=${includeReasoning}, reasoningEffort=${reasoningEffort}`,
-      );
-    }
-
-    // Gemini tools を Watsonx tools 形式に変換
     const watsonxTools = params['tools']
       ? this.convertGeminiToolsToWatsonx(params['tools'])
       : undefined;
 
-    if (watsonxTools) {
-      log(
-        `[Watsonx Debug] Converted ${watsonxTools.length} tools for Watsonx API`,
-      );
-    }
-
     const watsonxParams = {
       modelId: this.defaultModelId,
       projectId: this.defaultProjectId,
-      messages,
+      messages: this.buildMessages(params),
       temperature: config['temperature'],
       topP: config['topP'],
       maxTokens: config['maxOutputTokens'],
-      // thinking パラメータを追加
       ...(includeReasoning !== undefined && { includeReasoning }),
       ...(reasoningEffort !== undefined && { reasoningEffort }),
-      // tools パラメータを追加
       ...(watsonxTools && { tools: watsonxTools }),
-      // Watsonx では responseFormat で JSON モードを指定
       ...(config['responseMimeType'] === 'application/json' && {
         responseFormat: { type: 'json_object' },
       }),
     };
 
-    // topK は Watsonx の TextChatParams ではサポートされていない
     if (config['topK'] !== undefined) {
       log(
         `[Watsonx Debug] topK parameter is not supported in Watsonx TextChatParams and will be ignored: ${config['topK']}`,
       );
     }
+
+    return watsonxParams;
+  }
+
+  async generateContent(params: any, _userPromptId: string): Promise<any> {
+    log(
+      `[Watsonx Debug] generateContent params: ${JSON.stringify(params, null, 2)}`,
+    );
+
+    const watsonxParams = this.buildWatsonxParams(params);
+
+    // 旧 watsonxParams 定義を削除済み（重複防止）
 
     log(
       `[Watsonx Debug] generateContent watsonxParams: ${JSON.stringify(watsonxParams, null, 2)}`,
@@ -252,77 +236,9 @@ export class WatsonxClientAdapter implements ContentGenerator {
       `[Watsonx Debug] generateContentStream params: ${JSON.stringify(params, null, 2)}`,
     );
 
-    // generateContent と同じメッセージ変換ロジックを使用
-    const messages = [
-      { role: 'system', content: params['config']['systemInstruction'] },
-      ...params['contents'].map((x: any) => ({
-        role: x['role'],
-        content: x['parts'].map((p: any) => p['text']).join(''),
-      })),
-    ];
+    const watsonxParams = this.buildWatsonxParams(params);
 
-    // Gemini のパラメータを Watsonx にマッピング
-    const config = params['config'] || {};
-
-    // Gemini の未サポートパラメータをログに記録
-    if (config['responseJsonSchema']) {
-      log(
-        `[Watsonx Debug] responseJsonSchema detailed schema is not fully supported by Watsonx API. Using simplified json_object mode instead.`,
-      );
-    }
-
-    // Gemini thinkingConfig を Watsonx パラメータにマッピング
-    const thinkingConfig = config['thinkingConfig'];
-    const includeReasoning =
-      thinkingConfig?.includeThoughts !== undefined
-        ? thinkingConfig.includeThoughts
-        : undefined;
-    const reasoningEffort =
-      thinkingConfig?.thinkingBudget !== undefined
-        ? this.mapThinkingBudgetToReasoningEffort(thinkingConfig.thinkingBudget)
-        : undefined;
-
-    if (thinkingConfig) {
-      log(
-        `[Watsonx Debug] Mapping thinkingConfig: includeReasoning=${includeReasoning}, reasoningEffort=${reasoningEffort}`,
-      );
-    }
-
-    // Gemini tools を Watsonx tools 形式に変換
-    const watsonxTools = params['tools']
-      ? this.convertGeminiToolsToWatsonx(params['tools'])
-      : undefined;
-
-    if (watsonxTools) {
-      log(
-        `[Watsonx Debug] Converted ${watsonxTools.length} tools for Watsonx API`,
-      );
-    }
-
-    const watsonxParams = {
-      modelId: this.defaultModelId,
-      projectId: this.defaultProjectId,
-      messages,
-      temperature: config['temperature'],
-      topP: config['topP'],
-      maxTokens: config['maxOutputTokens'],
-      // thinking パラメータを追加
-      ...(includeReasoning !== undefined && { includeReasoning }),
-      ...(reasoningEffort !== undefined && { reasoningEffort }),
-      // tools パラメータを追加
-      ...(watsonxTools && { tools: watsonxTools }),
-      // Watsonx では responseFormat で JSON モードを指定
-      ...(config['responseMimeType'] === 'application/json' && {
-        responseFormat: { type: 'json_object' },
-      }),
-    };
-
-    // topK は Watsonx の TextChatParams ではサポートされていない
-    if (config['topK'] !== undefined) {
-      log(
-        `[Watsonx Debug] topK parameter is not supported in Watsonx TextChatParams and will be ignored: ${config['topK']}`,
-      );
-    }
+    // 旧 watsonxParams 定義を削除済み（重複防止）
 
     log(
       `[Watsonx Debug] generateContentStream watsonxParams: ${JSON.stringify(watsonxParams, null, 2)}`,
@@ -461,41 +377,8 @@ export class WatsonxClientAdapter implements ContentGenerator {
       }
       return generator();
     } catch (error) {
-      log(
-        `[Watsonx Debug] Stream error, falling back to non-streaming: ${error}`,
-      );
-      // ストリーミングに失敗した場合は非ストリーミングにフォールバック
-      // generateContent と同じロジックを使用
-      const response = await this.client.textChat(watsonxParams);
-      const textChatResponse = response.result;
-      const firstChoice = textChatResponse.choices?.[0];
-      const messageText = firstChoice?.message?.content ?? '';
-
-      async function* generator() {
-        yield {
-          candidates: [
-            {
-              content: {
-                role: 'model',
-                parts: [{ text: messageText }],
-              },
-              finishReason:
-                firstChoice?.finish_reason?.toUpperCase() ?? 'UNKNOWN',
-            },
-          ],
-          usageMeta: {
-            totalTokenCount:
-              (textChatResponse.usage?.prompt_tokens ?? 0) +
-              (textChatResponse.usage?.completion_tokens ?? 0),
-            promptTokenCount: textChatResponse.usage?.prompt_tokens ?? 0,
-            candidatesTokenCount:
-              textChatResponse.usage?.completion_tokens ?? 0,
-          },
-          modelVersion: textChatResponse.model_id ?? 'unknown',
-          responseId: textChatResponse.created_at ?? new Date().toISOString(),
-        };
-      }
-      return generator();
+      log(`[Watsonx Debug] Stream error: ${error}`);
+      throw new Error(`Watsonx streaming failed: ${error}`);
     }
   }
 
