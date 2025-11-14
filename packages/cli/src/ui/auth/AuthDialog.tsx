@@ -65,6 +65,11 @@ export function AuthDialog({
       value: AuthType.USE_VERTEX_AI,
       key: AuthType.USE_VERTEX_AI,
     },
+    {
+      label: 'Use Watsonx',
+      value: AuthType.USE_WATSONX,
+      key: AuthType.USE_WATSONX,
+    },
   ];
 
   if (settings.merged.security?.auth?.enforcedType) {
