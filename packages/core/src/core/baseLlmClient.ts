@@ -170,15 +170,17 @@ export class BaseLlmClient {
       );
     }
 
-    return embedContentResponse.embeddings.map((embedding, index) => {
-      const values = embedding.values;
-      if (!values || values.length === 0) {
-        throw new Error(
-          `API returned an empty embedding for input text at index ${index}: "${texts[index]}"`,
-        );
-      }
-      return values;
-    });
+    return embedContentResponse.embeddings.map(
+      (embedding: { values?: number[] }, index: number) => {
+        const values = embedding.values;
+        if (!values || values.length === 0) {
+          throw new Error(
+            `API returned an empty embedding for input text at index ${index}: "${texts[index]}"`,
+          );
+        }
+        return values;
+      },
+    );
   }
 
   private cleanJsonResponse(text: string, model: string): string {
