@@ -36,5 +36,23 @@ export function validateAuthMethod(authMethod: string): string | null {
     return null;
   }
 
+  // Support Watsonx authentication
+  if (authMethod === AuthType.USE_WATSONX) {
+    const hasWatsonxApiKey = !!process.env['WATSONX_APIKEY'];
+    const hasWatsonxProjectId = !!process.env['WATSONX_PROJECT_ID'];
+    const hasWatsonxUrl = !!process.env['WATSONX_URL'];
+
+    if (!hasWatsonxApiKey || !hasWatsonxProjectId || !hasWatsonxUrl) {
+      return (
+        'When using Watsonx, you must specify:\n' +
+        '• WATSONX_APIKEY environment variable.\n' +
+        '• WATSONX_PROJECT_ID environment variable.\n' +
+        '• WATSONX_URL environment variable.\n' +
+        'Update your environment and try again (no reload needed if using .env)!'
+      );
+    }
+    return null;
+  }
+
   return 'Invalid auth method selected.';
 }
