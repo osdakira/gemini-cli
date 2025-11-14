@@ -13,6 +13,7 @@ import type {
   EmbedContentParameters,
 } from '@google/genai';
 import { GoogleGenAI } from '@google/genai';
+import { WatsonxClientAdapter } from '../watsonx/watsonxClientAdapter.js';
 import { createCodeAssistContentGenerator } from '../code_assist/codeAssist.js';
 import type { Config } from '../config/config.js';
 import { loadApiKey } from './apiKeyCredentialStorage.js';
@@ -49,6 +50,7 @@ export enum AuthType {
   USE_GEMINI = 'gemini-api-key',
   USE_VERTEX_AI = 'vertex-ai',
   CLOUD_SHELL = 'cloud-shell',
+  USE_WATSONX = 'watsonx',
 }
 
 export type ContentGeneratorConfig = {
@@ -155,6 +157,11 @@ export async function createContentGenerator(
         httpOptions,
       });
       return new LoggingContentGenerator(googleGenAI.models, gcConfig);
+    }
+
+    if (config.authType === AuthType.USE_WATSONX) {
+      const watsonxClient = new WatsonxClientAdapter();
+      return new LoggingContentGenerator(watsonxClient, gcConfig);
     }
     throw new Error(
       `Error creating contentGenerator: Unsupported authType: ${config.authType}`,
