@@ -22,12 +22,12 @@ import { watsonxLogger } from './fileLogger.js';
  */
 export class WatsonxClientAdapter implements ContentGenerator {
   private client: WatsonXAI;
-  private defaultProjectId: string;
+  private projectId: string;
 
   constructor() {
     const credentials = getValidatedWatsonxCredentials();
 
-    this.defaultProjectId = credentials.projectId;
+    this.projectId = credentials.projectId;
 
     const authenticator = new IamAuthenticator({ apikey: credentials.apiKey });
     this.client = WatsonXAI.newInstance({
@@ -38,10 +38,7 @@ export class WatsonxClientAdapter implements ContentGenerator {
   }
 
   async generateContent(params: any, _userPromptId: string): Promise<any> {
-    const watsonxParams = convertGeminiParamsToWatsonx(
-      params,
-      this.defaultProjectId,
-    );
+    const watsonxParams = convertGeminiParamsToWatsonx(params, this.projectId);
 
     const response = await this.client.textChat(watsonxParams);
 
@@ -56,10 +53,7 @@ export class WatsonxClientAdapter implements ContentGenerator {
     params: any,
     _userPromptId: string,
   ): Promise<AsyncGenerator<any>> {
-    const watsonxParams = convertGeminiParamsToWatsonx(
-      params,
-      this.defaultProjectId,
-    );
+    const watsonxParams = convertGeminiParamsToWatsonx(params, this.projectId);
 
     try {
       // Watsonx SDK の textChatStream を使用
@@ -147,7 +141,7 @@ export class WatsonxClientAdapter implements ContentGenerator {
       const response = await this.client.tokenizeText({
         modelId,
         input,
-        projectId: this.defaultProjectId,
+        projectId: this.projectId,
       });
 
       const tokenCount = response.result.result.token_count;

@@ -42,7 +42,7 @@ export function mapGeminiModelToWatsonx(geminiModel: string): string {
  */
 export function convertGeminiParamsToWatsonx(
   params: any,
-  defaultProjectId: string,
+  projectId: string,
 ): any {
   watsonxLogger.debug(
     `Converting Gemini params to Watsonx: ${JSON.stringify(params, null, 2)}`,
@@ -65,7 +65,7 @@ export function convertGeminiParamsToWatsonx(
 
   const watsonxParams = {
     modelId: mapGeminiModelToWatsonx(params.model),
-    projectId: defaultProjectId,
+    projectId,
     messages: buildMessages(params),
     temperature: config['temperature'],
     topP: config['topP'],
