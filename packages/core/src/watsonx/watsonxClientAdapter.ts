@@ -21,8 +21,8 @@ import { watsonxLogger } from './fileLogger.js';
  * Gemini CLI の ContentGenerator インターフェースに合わせて設計
  */
 export class WatsonxClientAdapter implements ContentGenerator {
-  private client: WatsonXAI;
-  private projectId: string;
+  private readonly client: WatsonXAI;
+  private readonly projectId: string;
 
   constructor() {
     const credentials = getValidatedWatsonxCredentials();
