@@ -5,17 +5,22 @@
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { FinishReason } from '@google/genai';
 import { watsonxLogger } from './fileLogger.js';
+
+import type { WatsonXAI } from '@ibm-cloud/watsonx-ai';
 
 /**
  * Watsonx response を Gemini response 形式に変換（非ストリーミング）
  */
-export function convertWatsonxResponseToGemini(textChatResponse: any): any {
+export function convertWatsonxResponseToGemini(
+  textChatResponse: WatsonXAI.TextChatResponse,
+): any {
   watsonxLogger.debug(
     `Converting Watsonx response to Gemini: ${JSON.stringify(textChatResponse, null, 2)}`,
   );
 
-  const firstChoice = textChatResponse.choices?.[0];
+  const firstChoice = textChatResponse.choices[0];
   const messageText = firstChoice?.message?.content ?? '';
   const toolCalls = firstChoice?.message?.tool_calls;
 
@@ -32,7 +37,7 @@ export function convertWatsonxResponseToGemini(textChatResponse: any): any {
         finishReason: firstChoice?.finish_reason?.toUpperCase() ?? 'UNKNOWN',
       },
     ],
-    usageMeta: buildUsageMeta(textChatResponse.usage),
+    usageMetadata: buildUsageMeta(textChatResponse.usage),
     modelVersion: textChatResponse.model_id ?? 'unknown',
     responseId: textChatResponse.created_at ?? new Date().toISOString(),
   };
@@ -67,10 +72,10 @@ export function convertWatsonxStreamChunkToGemini(
             role: 'model',
             parts: [{ text: '' }],
           },
-          finishReason: 'STOP',
+          finishReason: FinishReason.STOP,
         },
       ],
-      usageMeta: buildUsageMeta(chatResponse.usage),
+      usageMetadata: buildUsageMeta(chatResponse.usage),
       modelVersion: chatResponse.model ?? chatResponse.model_id ?? 'unknown',
       responseId:
         chatResponse.id ?? chatResponse.created_at ?? new Date().toISOString(),
@@ -109,7 +114,7 @@ export function convertWatsonxStreamChunkToGemini(
             firstChoice.finish_reason?.toUpperCase() ?? 'NOT_FINISHED',
         },
       ],
-      usageMeta: buildUsageMeta(chatResponse.usage),
+      usageMetadata: buildUsageMeta(chatResponse.usage),
       modelVersion: chatResponse.model ?? chatResponse.model_id ?? 'unknown',
       responseId:
         chatResponse.id ?? chatResponse.created_at ?? new Date().toISOString(),
