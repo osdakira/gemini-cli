@@ -23,7 +23,6 @@ import { watsonxLogger } from './fileLogger.js';
 export class WatsonxClientAdapter implements ContentGenerator {
   private client: WatsonXAI;
   private defaultProjectId: string;
-  private defaultModelId: string = 'ibm/granite-3-8b-instruct';
 
   constructor() {
     const credentials = getValidatedWatsonxCredentials();
@@ -41,7 +40,6 @@ export class WatsonxClientAdapter implements ContentGenerator {
   async generateContent(params: any, _userPromptId: string): Promise<any> {
     const watsonxParams = convertGeminiParamsToWatsonx(
       params,
-      this.defaultModelId,
       this.defaultProjectId,
     );
 
@@ -60,7 +58,6 @@ export class WatsonxClientAdapter implements ContentGenerator {
   ): Promise<AsyncGenerator<any>> {
     const watsonxParams = convertGeminiParamsToWatsonx(
       params,
-      this.defaultModelId,
       this.defaultProjectId,
     );
 
@@ -159,9 +156,12 @@ export class WatsonxClientAdapter implements ContentGenerator {
           ? params['prompt']
           : JSON.stringify(params['input'] ?? params['prompt'] ?? '');
 
+    // params.modelが指定されていない場合のフォールバック
+    const modelId = params.model || 'ibm/granite-3-8b-instruct';
+
     try {
       const response = await this.client.tokenizeText({
-        modelId: this.defaultModelId,
+        modelId,
         input,
         projectId: this.defaultProjectId,
       });

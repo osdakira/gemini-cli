@@ -8,11 +8,40 @@
 import { watsonxLogger } from './fileLogger.js';
 
 /**
+ * Gemini モデル名を Watsonx モデル名にマッピング
+ * Gemini CLI で使用されるモデル名を Watsonx.ai の実際のモデル ID に変換します
+ */
+export function mapGeminiModelToWatsonx(geminiModel: string): string {
+  const modelMap: Record<string, string> = {
+    // Gemini Flash Lite モデル
+    'gemini-2.5-flash-lite': 'ibm/granite-4-h-small',
+    // Gemini Flash モデル
+    'gemini-2.5-flash': 'ibm/granite-4-h-small',
+    // Gemini Pro モデル
+    'gemini-2.5-pro': 'openai/gpt-oss-120b',
+    // 必要に応じて他のマッピングを追加
+  };
+
+  const mappedModel = modelMap[geminiModel];
+  if (mappedModel) {
+    watsonxLogger.debug(
+      `Mapped Gemini model '${geminiModel}' to Watsonx model '${mappedModel}'`,
+    );
+    return mappedModel;
+  }
+
+  // マッピングが存在しない場合は元のモデル名をそのまま使用
+  watsonxLogger.debug(
+    `No mapping found for model '${geminiModel}', using as-is`,
+  );
+  return geminiModel;
+}
+
+/**
  * Gemini params を Watsonx params に変換
  */
 export function convertGeminiParamsToWatsonx(
   params: any,
-  defaultModelId: string,
   defaultProjectId: string,
 ): any {
   watsonxLogger.debug(
@@ -35,7 +64,7 @@ export function convertGeminiParamsToWatsonx(
     : undefined;
 
   const watsonxParams = {
-    modelId: defaultModelId,
+    modelId: mapGeminiModelToWatsonx(params.model),
     projectId: defaultProjectId,
     messages: buildMessages(params),
     temperature: config['temperature'],
