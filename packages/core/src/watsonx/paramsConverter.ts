@@ -5,7 +5,15 @@
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import type {
+  GenerateContentConfig,
+  GenerateContentParameters,
+  ToolListUnion,
+} from '@google/genai';
 import { watsonxLogger } from './fileLogger.js';
+
+import type { WatsonXAI } from '@ibm-cloud/watsonx-ai';
+type TextChatParams = Parameters<InstanceType<typeof WatsonXAI>['textChat']>[0];
 
 /**
  * Gemini モデル名を Watsonx モデル名にマッピング
@@ -41,41 +49,41 @@ export function mapGeminiModelToWatsonx(geminiModel: string): string {
  * Gemini params を Watsonx params に変換
  */
 export function convertGeminiParamsToWatsonx(
-  params: any,
+  params: GenerateContentParameters,
   projectId: string,
-): any {
+): TextChatParams {
   watsonxLogger.debug(
     `Converting Gemini params to Watsonx: ${JSON.stringify(params, null, 2)}`,
   );
 
-  const config = params['config'] || {};
-  const thinkingConfig = config['thinkingConfig'];
-  const includeReasoning =
-    thinkingConfig?.includeThoughts !== undefined
-      ? thinkingConfig.includeThoughts
-      : undefined;
-  const reasoningEffort =
-    thinkingConfig?.thinkingBudget !== undefined
-      ? mapThinkingBudgetToReasoningEffort(thinkingConfig.thinkingBudget)
-      : undefined;
+  const config: GenerateContentConfig = params.config || {};
 
-  const watsonxTools = params['tools']
-    ? convertGeminiToolsToWatsonx(params['tools'])
+  const thinkingConfig = config.thinkingConfig;
+  const includeReasoning = thinkingConfig?.includeThoughts;
+  const reasoningEffort = thinkingConfig?.thinkingBudget
+    ? mapThinkingBudgetToReasoningEffort(thinkingConfig.thinkingBudget)
     : undefined;
+
+  const watsonxTools = config.tools
+    ? convertGeminiToolsToWatsonx(config.tools)
+    : undefined;
+
+  const responseFormat =
+    config.responseMimeType === 'application/json'
+      ? { type: 'json_object' }
+      : undefined;
 
   const watsonxParams = {
     modelId: mapGeminiModelToWatsonx(params.model),
     projectId,
     messages: buildMessages(params),
-    temperature: config['temperature'],
-    topP: config['topP'],
-    maxTokens: config['maxOutputTokens'],
-    ...(includeReasoning !== undefined && { includeReasoning }),
-    ...(reasoningEffort !== undefined && { reasoningEffort }),
+    temperature: config.temperature,
+    topP: config.topP,
+    maxTokens: config.maxOutputTokens,
+    ...(includeReasoning && { includeReasoning }),
+    ...(reasoningEffort && { reasoningEffort }),
     ...(watsonxTools && { tools: watsonxTools }),
-    ...(config['responseMimeType'] === 'application/json' && {
-      responseFormat: { type: 'json_object' },
-    }),
+    ...(responseFormat && { responseFormat }),
   };
 
   if (config['topK'] !== undefined) {
@@ -113,7 +121,7 @@ export function mapThinkingBudgetToReasoningEffort(
 /**
  * Gemini tools 形式を Watsonx tools 形式に変換
  */
-export function convertGeminiToolsToWatsonx(geminiTools: any[]): any[] {
+export function convertGeminiToolsToWatsonx(geminiTools: ToolListUnion): any[] {
   return geminiTools
     .map((tool: any) => {
       const functionDeclarations = tool.functionDeclarations || [];
