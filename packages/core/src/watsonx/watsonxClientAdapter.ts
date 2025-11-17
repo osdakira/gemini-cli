@@ -15,6 +15,11 @@ import {
 } from './responseConverter.js';
 import type { ContentGenerator } from '../core/contentGenerator.js';
 import { watsonxLogger } from './fileLogger.js';
+import type {
+  GenerateContentParameters,
+  GenerateContentResponse,
+} from '@google/genai';
+type TextChatParams = Parameters<InstanceType<typeof WatsonXAI>['textChat']>[0];
 
 /**
  * Watsonx SDK のラッパークラス
@@ -37,10 +42,17 @@ export class WatsonxClientAdapter implements ContentGenerator {
     });
   }
 
-  async generateContent(params: any, _userPromptId: string): Promise<any> {
-    const watsonxParams = convertGeminiParamsToWatsonx(params, this.projectId);
+  async generateContent(
+    params: GenerateContentParameters,
+    _userPromptId: string,
+  ): Promise<GenerateContentResponse> {
+    const watsonxParams: TextChatParams = convertGeminiParamsToWatsonx(
+      params,
+      this.projectId,
+    );
 
-    const response = await this.client.textChat(watsonxParams);
+    const response: WatsonXAI.Response<WatsonXAI.TextChatResponse> =
+      await this.client.textChat(watsonxParams);
 
     // Watsonx SDK response: { result: TextChatResponse, status, statusText, headers }
     return convertWatsonxResponseToGemini(response.result);
@@ -50,10 +62,13 @@ export class WatsonxClientAdapter implements ContentGenerator {
    * ストリーミング生成 (ContentGenerator インターフェースに合わせて実装)
    */
   async generateContentStream(
-    params: any,
+    params: GenerateContentParameters,
     _userPromptId: string,
-  ): Promise<AsyncGenerator<any>> {
-    const watsonxParams = convertGeminiParamsToWatsonx(params, this.projectId);
+  ): Promise<AsyncGenerator<GenerateContentResponse>> {
+    const watsonxParams: TextChatParams = convertGeminiParamsToWatsonx(
+      params,
+      this.projectId,
+    );
 
     try {
       // Watsonx SDK の textChatStream を使用
