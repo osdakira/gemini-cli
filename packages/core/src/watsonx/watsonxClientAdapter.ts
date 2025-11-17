@@ -69,36 +69,24 @@ export class WatsonxClientAdapter implements ContentGenerator {
         for await (const chunk of stream) {
           watsonxLogger.debug(`Stream chunk: ${JSON.stringify(chunk)}`);
 
-          // Watsonx SDK は SSE 形式の文字列を返す場合がある
           let chatResponse: any;
-
           if (typeof chunk === 'string') {
-            // SSE 形式のパース
-            watsonxLogger.debug(
-              `Checking if chunk starts with '': ${chunk.startsWith('')}`,
-            );
-            if (chunk.startsWith('')) {
-              try {
-                const jsonStr = chunk.substring(5).trim(); // "" の5文字を削除
-                watsonxLogger.debug(
-                  `Extracted JSON string (first 100 chars): ${jsonStr.substring(0, 100)}`,
-                );
-                if (jsonStr && jsonStr !== '[DONE]') {
-                  chatResponse = JSON.parse(jsonStr);
-                  watsonxLogger.debug(`Successfully parsed SSE data`);
-                } else {
-                  watsonxLogger.debug(`Skipping empty or DONE message`);
-                }
-              } catch (e) {
-                watsonxLogger.error(
-                  `Failed to parse SSE chunk: ${e}, jsonStr was: ${chunk.substring(0, 150)}`,
-                );
-                continue;
-              }
-            } else {
-              // id: や event: などのメタデータ行はスキップ
-              watsonxLogger.debug(
-                `Skipping non-data line: ${chunk.substring(0, 30)}`,
+            if (!chunk.startsWith('data: ')) {
+              continue;
+            }
+
+            const jsonStr = chunk.substring(6).trim();
+            if (jsonStr === '[DONE]') {
+              watsonxLogger.debug(`Received DONE message, ending stream`);
+              break;
+            }
+
+            try {
+              chatResponse = JSON.parse(jsonStr);
+              watsonxLogger.debug(`Successfully parsed SSE data`);
+            } catch (e) {
+              watsonxLogger.error(
+                `Failed to parse SSE chunk: ${e}, jsonStr was: ${jsonStr.substring(0, 150)}`,
               );
               continue;
             }
@@ -111,10 +99,6 @@ export class WatsonxClientAdapter implements ContentGenerator {
             watsonxLogger.debug('No chatResponse to process, continuing');
             continue;
           }
-
-          watsonxLogger.debug(
-            `Processing chatResponse with convertWatsonxStreamChunkToGemini`,
-          );
 
           // Watsonx response chunk を Gemini 形式に変換
           const geminiChunk = convertWatsonxStreamChunkToGemini(chatResponse);
