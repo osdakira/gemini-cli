@@ -48,3 +48,14 @@ export function validateWatsonxCredentials(
   }
   return true;
 }
+
+/**
+ * 環境変数から Watsonx 認証情報を取得し、検証する
+ * @throws {Error} 必要な認証情報が不足している場合
+ */
+export function getValidatedWatsonxCredentials(): Required<WatsonxCredentials> {
+  const credentials = getWatsonxCredentials();
+  validateWatsonxCredentials(credentials);
+  // 検証後は必ずすべてのフィールドが存在する
+  return credentials as Required<WatsonxCredentials>;
+}
