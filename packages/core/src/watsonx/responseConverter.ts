@@ -8,22 +8,6 @@
 import { watsonxLogger } from './fileLogger.js';
 
 /**
- * Watsonx tool_calls を Gemini functionCall 形式に変換
- */
-export function convertWatsonxToolCallsToGemini(toolCalls: any[]): any[] {
-  return toolCalls.map((toolCall: any) => ({
-    functionCall: {
-      name: toolCall.function?.name || '',
-      args: toolCall.function?.arguments
-        ? typeof toolCall.function.arguments === 'string'
-          ? JSON.parse(toolCall.function.arguments)
-          : toolCall.function.arguments
-        : {},
-    },
-  }));
-}
-
-/**
  * Watsonx response を Gemini response 形式に変換（非ストリーミング）
  */
 export function convertWatsonxResponseToGemini(textChatResponse: any): any {
@@ -35,19 +19,8 @@ export function convertWatsonxResponseToGemini(textChatResponse: any): any {
   const messageText = firstChoice?.message?.content ?? '';
   const toolCalls = firstChoice?.message?.tool_calls;
 
-  // Watsonx → Gemini 形式に変換
-  const parts: any[] = [];
-
-  // テキストコンテンツがある場合
-  if (messageText) {
-    parts.push({ text: messageText });
-  }
-
-  // tool_calls がある場合は functionCall に変換
-  if (toolCalls && toolCalls.length > 0) {
-    const functionCalls = convertWatsonxToolCallsToGemini(toolCalls);
-    parts.push(...functionCalls);
-  }
+  // parts配列を構築
+  const parts = buildParts(messageText, toolCalls);
 
   const geminiResponse = {
     candidates: [
@@ -59,13 +32,7 @@ export function convertWatsonxResponseToGemini(textChatResponse: any): any {
         finishReason: firstChoice?.finish_reason?.toUpperCase() ?? 'UNKNOWN',
       },
     ],
-    usageMeta: {
-      totalTokenCount:
-        (textChatResponse.usage?.prompt_tokens ?? 0) +
-        (textChatResponse.usage?.completion_tokens ?? 0),
-      promptTokenCount: textChatResponse.usage?.prompt_tokens ?? 0,
-      candidatesTokenCount: textChatResponse.usage?.completion_tokens ?? 0,
-    },
+    usageMeta: buildUsageMeta(textChatResponse.usage),
     modelVersion: textChatResponse.model_id ?? 'unknown',
     responseId: textChatResponse.created_at ?? new Date().toISOString(),
   };
@@ -88,10 +55,6 @@ export function convertWatsonxStreamChunkToGemini(
   );
 
   const firstChoice = chatResponse.choices?.[0];
-  watsonxLogger.debug(
-    `firstChoice: ${JSON.stringify(firstChoice)}, has usage: ${!!chatResponse.usage}`,
-  );
-
   // choices が空の場合でも usage 情報がある場合は最終チャンクとして処理
   if (!firstChoice && chatResponse.usage) {
     watsonxLogger.debug(
@@ -107,13 +70,7 @@ export function convertWatsonxStreamChunkToGemini(
           finishReason: 'STOP',
         },
       ],
-      usageMeta: {
-        totalTokenCount:
-          (chatResponse.usage.prompt_tokens ?? 0) +
-          (chatResponse.usage.completion_tokens ?? 0),
-        promptTokenCount: chatResponse.usage.prompt_tokens ?? 0,
-        candidatesTokenCount: chatResponse.usage.completion_tokens ?? 0,
-      },
+      usageMeta: buildUsageMeta(chatResponse.usage),
       modelVersion: chatResponse.model ?? chatResponse.model_id ?? 'unknown',
       responseId:
         chatResponse.id ?? chatResponse.created_at ?? new Date().toISOString(),
@@ -129,21 +86,12 @@ export function convertWatsonxStreamChunkToGemini(
   const deltaContent =
     firstChoice.delta?.content ?? firstChoice.message?.content;
 
-  // tool_calls の処理も追加
+  // tool_calls の処理
   const toolCalls =
     firstChoice.delta?.tool_calls || firstChoice.message?.tool_calls;
 
-  // deltaContent が存在するか、toolCalls が存在する場合に変換
-  const parts: any[] = [];
-
-  if (deltaContent !== undefined && deltaContent !== null) {
-    parts.push({ text: deltaContent });
-  }
-
-  if (toolCalls && toolCalls.length > 0) {
-    const functionCalls = convertWatsonxToolCallsToGemini(toolCalls);
-    parts.push(...functionCalls);
-  }
+  // parts配列を構築
+  const parts = buildParts(deltaContent, toolCalls);
 
   // parts が空でも、finish_reason がある場合は変換
   if (parts.length > 0 || firstChoice.finish_reason) {
@@ -161,15 +109,7 @@ export function convertWatsonxStreamChunkToGemini(
             firstChoice.finish_reason?.toUpperCase() ?? 'NOT_FINISHED',
         },
       ],
-      usageMeta: chatResponse.usage
-        ? {
-            totalTokenCount:
-              (chatResponse.usage.prompt_tokens ?? 0) +
-              (chatResponse.usage.completion_tokens ?? 0),
-            promptTokenCount: chatResponse.usage.prompt_tokens ?? 0,
-            candidatesTokenCount: chatResponse.usage.completion_tokens ?? 0,
-          }
-        : undefined,
+      usageMeta: buildUsageMeta(chatResponse.usage),
       modelVersion: chatResponse.model ?? chatResponse.model_id ?? 'unknown',
       responseId:
         chatResponse.id ?? chatResponse.created_at ?? new Date().toISOString(),
@@ -180,4 +120,54 @@ export function convertWatsonxStreamChunkToGemini(
   return null;
 }
 
-// Made with Bob
+/**
+ * Watsonx usage情報からGemini usageMeta形式を構築
+ */
+function buildUsageMeta(usage: any): any {
+  if (!usage) {
+    return undefined;
+  }
+  return {
+    totalTokenCount:
+      (usage.prompt_tokens ?? 0) + (usage.completion_tokens ?? 0),
+    promptTokenCount: usage.prompt_tokens ?? 0,
+    candidatesTokenCount: usage.completion_tokens ?? 0,
+  };
+}
+
+/**
+ * テキストコンテンツとtool_callsからparts配列を構築
+ */
+function buildParts(
+  textContent: string | undefined,
+  toolCalls: any[] | undefined,
+): any[] {
+  const parts: any[] = [];
+
+  if (textContent) {
+    parts.push({ text: textContent });
+  }
+
+  if (toolCalls && toolCalls.length > 0) {
+    const functionCalls = convertWatsonxToolCallsToGemini(toolCalls);
+    parts.push(...functionCalls);
+  }
+
+  return parts;
+}
+
+/**
+ * Watsonx tool_calls を Gemini functionCall 形式に変換
+ */
+export function convertWatsonxToolCallsToGemini(toolCalls: any[]): any[] {
+  return toolCalls.map((toolCall: any) => ({
+    functionCall: {
+      name: toolCall.function?.name || '',
+      args: toolCall.function?.arguments
+        ? typeof toolCall.function.arguments === 'string'
+          ? JSON.parse(toolCall.function.arguments)
+          : toolCall.function.arguments
+        : {},
+    },
+  }));
+}
