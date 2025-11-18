@@ -22,9 +22,9 @@ type TextChatParams = Parameters<InstanceType<typeof WatsonXAI>['textChat']>[0];
 export function mapGeminiModelToWatsonx(geminiModel: string): string {
   const modelMap: Record<string, string> = {
     // Gemini Flash Lite モデル
-    'gemini-2.5-flash-lite': 'ibm/granite-4-h-small',
+    'gemini-2.5-flash-lite': 'ibm/granite-3-3-8b-instruct',
     // Gemini Flash モデル
-    'gemini-2.5-flash': 'ibm/granite-4-h-small',
+    'gemini-2.5-flash': 'ibm/granite-3-3-8b-instruct',
     // Gemini Pro モデル
     'gemini-2.5-pro': 'openai/gpt-oss-120b',
     // 必要に応じて他のマッピングを追加
@@ -73,13 +73,13 @@ export function convertGeminiParamsToWatsonx(
       ? { type: 'json_object' }
       : undefined;
 
-  const watsonxParams = {
+  const watsonxParams: TextChatParams = {
     modelId: mapGeminiModelToWatsonx(params.model),
     projectId,
     messages: buildMessages(params),
     temperature: config.temperature,
     topP: config.topP,
-    maxTokens: config.maxOutputTokens,
+    maxCompletionTokens: config.maxOutputTokens,
     ...(includeReasoning && { includeReasoning }),
     ...(reasoningEffort && { reasoningEffort }),
     ...(watsonxTools && { tools: watsonxTools }),
@@ -158,10 +158,14 @@ export function buildMessages(
     : [params.contents];
 
   messages.push(
-    ...contentsArray.map((x: any) => ({
-      role: x.role,
-      content: x.parts.map((p: any) => p.text).join(''),
-    })),
+    ...contentsArray.map((x: any) => {
+      // Geminiの'model'ロールをWatsonx/OpenAIの'assistant'にマッピング
+      const role = x.role === 'model' ? 'assistant' : x.role;
+      return {
+        role,
+        content: x.parts.map((p: any) => p.text).join(''),
+      };
+    }),
   );
 
   return messages;
