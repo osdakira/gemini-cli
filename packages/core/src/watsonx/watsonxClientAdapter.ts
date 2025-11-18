@@ -12,13 +12,11 @@ import { getValidatedWatsonxCredentials } from './watsonxAuthProvider.js';
 import { convertGeminiParamsToWatsonx } from './paramsConverter.js';
 import {
   convertWatsonxResponseToGemini,
-  convertWatsonxStreamChunkToGemini,
+  processWatsonxStreamToGemini,
 } from './responseConverter.js';
-import { ToolCallsAccumulator } from './toolCallsAccumulator.js';
 import type { ContentGenerator } from '../core/contentGenerator.js';
 import { watsonxLogger } from './fileLogger.js';
 import {
-  FinishReason,
   type GenerateContentParameters,
   type GenerateContentResponse,
 } from '@google/genai';
@@ -77,90 +75,7 @@ export class WatsonxClientAdapter implements ContentGenerator {
     try {
       const stream: Stream<string> =
         await this.client.textChatStream(watsonxParams);
-
-      async function* generator() {
-        const toolCallsAcc = new ToolCallsAccumulator();
-
-        for await (const chunk of stream) {
-          // watsonxLogger.debug(`Stream chunk: ${JSON.stringify(chunk)}`);
-
-          if (!chunk.startsWith('data: ')) {
-            continue;
-          }
-
-          const jsonStr = chunk.substring(6).trim();
-          const chatResponse: WatsonXAI.TextChatStreamResponse =
-            JSON.parse(jsonStr);
-          watsonxLogger.debug(
-            `chatResponse: ${JSON.stringify(chatResponse, null, 2)}`,
-          );
-
-          // delta contentを取得
-          const choices = chatResponse.choices;
-          const deltaToolCalls = choices[0]?.delta?.tool_calls;
-          const finishReason = choices[0]?.finish_reason;
-
-          // tool_callsを累積
-          if (deltaToolCalls && deltaToolCalls.length > 0) {
-            toolCallsAcc.addChunk(deltaToolCalls);
-          }
-
-          // finish_reason が 'tool_calls' の場合、累積完了
-          if (finishReason === 'tool_calls') {
-            toolCallsAcc.markComplete();
-
-            const functionCalls = toolCallsAcc.getCompletedCalls();
-            if (functionCalls.length > 0) {
-              watsonxLogger.debug(
-                `Yielding completed tool calls: ${JSON.stringify(functionCalls, null, 2)}`,
-              );
-
-              // tool_callsを含むGeminiレスポンスを直接作成
-              const geminiChunk: GenerateContentResponse = {
-                candidates: [
-                  {
-                    content: {
-                      role: 'model',
-                      parts: functionCalls.map((fc) => ({ functionCall: fc })),
-                    },
-                    finishReason: FinishReason.STOP,
-                  },
-                ],
-                usageMetadata: undefined,
-                modelVersion: chatResponse.model_id || 'unknown',
-                responseId: chatResponse.id || new Date().toISOString(),
-                text: undefined,
-                data: undefined,
-                functionCalls,
-                executableCode: undefined,
-                codeExecutionResult: undefined,
-              };
-
-              yield geminiChunk;
-            }
-
-            // アキュムレータをクリア
-            toolCallsAcc.clear();
-          } else {
-            // tool_callsを含むチャンクは累積中のためスキップ
-            if (deltaToolCalls && deltaToolCalls.length > 0) {
-              watsonxLogger.debug(
-                'Accumulating tool calls, skipping chunk conversion',
-              );
-              continue;
-            }
-
-            // テキストコンテンツのみの通常チャンク処理
-            const geminiChunk = convertWatsonxStreamChunkToGemini(chatResponse);
-
-            if (geminiChunk) {
-              yield geminiChunk;
-            }
-          }
-        }
-      }
-
-      return generator();
+      return processWatsonxStreamToGemini(stream);
     } catch (error) {
       watsonxLogger.error(`Stream error: ${error}`);
       throw new Error(`Watsonx streaming failed: ${error}`);
