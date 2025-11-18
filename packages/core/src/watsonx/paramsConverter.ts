@@ -140,13 +140,29 @@ export function convertGeminiToolsToWatsonx(geminiTools: ToolListUnion): any[] {
 /**
  * Gemini の contents から Watsonx の messages 形式に変換
  */
-export function buildMessages(params: any): any[] {
-  const messages = [
-    { role: 'system', content: params['config']['systemInstruction'] },
-    ...params['contents'].map((x: any) => ({
-      role: x['role'],
-      content: x['parts'].map((p: any) => p['text']).join(''),
+export function buildMessages(
+  params: GenerateContentParameters,
+): WatsonXAI.TextChatMessages[] {
+  const messages: WatsonXAI.TextChatMessages[] = [];
+
+  if (params.config?.systemInstruction) {
+    messages.push({
+      role: 'system',
+      content: params.config.systemInstruction,
+    });
+  }
+
+  // ContentListUnionを配列に正規化
+  const contentsArray = Array.isArray(params.contents)
+    ? params.contents
+    : [params.contents];
+
+  messages.push(
+    ...contentsArray.map((x: any) => ({
+      role: x.role,
+      content: x.parts.map((p: any) => p.text).join(''),
     })),
-  ];
+  );
+
   return messages;
 }
