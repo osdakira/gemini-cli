@@ -5,7 +5,8 @@
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { FinishReason } from '@google/genai';
+import type { GenerateContentResponse, Part } from '@google/genai';
+import { FinishReason, type FunctionCall } from '@google/genai';
 import { watsonxLogger } from './fileLogger.js';
 
 import type { WatsonXAI } from '@ibm-cloud/watsonx-ai';
@@ -15,31 +16,38 @@ import type { WatsonXAI } from '@ibm-cloud/watsonx-ai';
  */
 export function convertWatsonxResponseToGemini(
   textChatResponse: WatsonXAI.TextChatResponse,
-): any {
+): GenerateContentResponse {
   watsonxLogger.debug(
     `Converting Watsonx response to Gemini: ${JSON.stringify(textChatResponse, null, 2)}`,
   );
 
   const firstChoice = textChatResponse.choices[0];
-  const messageText = firstChoice?.message?.content ?? '';
-  const toolCalls = firstChoice?.message?.tool_calls;
 
-  // parts配列を構築
-  const parts = buildParts(messageText, toolCalls);
+  const message = firstChoice?.message;
+  const content = message?.content ?? '';
 
-  const geminiResponse = {
+  const toolCalls = message?.tool_calls ?? [];
+  const functionCalls = convertWatsonxToolCallsToGemini(toolCalls);
+  const parts = buildParts(content, functionCalls);
+
+  const geminiResponse: GenerateContentResponse = {
     candidates: [
       {
         content: {
           role: 'model',
           parts: parts.length > 0 ? parts : [{ text: '' }],
         },
-        finishReason: firstChoice?.finish_reason?.toUpperCase() ?? 'UNKNOWN',
+        finishReason: mapFinishReason(firstChoice?.finish_reason),
       },
     ],
     usageMetadata: buildUsageMeta(textChatResponse.usage),
     modelVersion: textChatResponse.model_id ?? 'unknown',
     responseId: textChatResponse.created_at ?? new Date().toISOString(),
+    text: undefined,
+    data: undefined,
+    functionCalls: undefined,
+    executableCode: undefined,
+    codeExecutionResult: undefined,
   };
 
   watsonxLogger.debug(
@@ -53,8 +61,8 @@ export function convertWatsonxResponseToGemini(
  * Watsonx streaming chunk を Gemini streaming response 形式に変換
  */
 export function convertWatsonxStreamChunkToGemini(
-  chatResponse: any,
-): any | null {
+  chatResponse: WatsonXAI.TextChatStreamResponse,
+): GenerateContentResponse | null {
   watsonxLogger.debug(
     `convertWatsonxStreamChunkToGemini called with: ${JSON.stringify(chatResponse)}`,
   );
@@ -62,24 +70,7 @@ export function convertWatsonxStreamChunkToGemini(
   const firstChoice = chatResponse.choices?.[0];
   // choices が空の場合でも usage 情報がある場合は最終チャンクとして処理
   if (!firstChoice && chatResponse.usage) {
-    watsonxLogger.debug(
-      'Final chunk with usage info only - returning final response',
-    );
-    return {
-      candidates: [
-        {
-          content: {
-            role: 'model',
-            parts: [{ text: '' }],
-          },
-          finishReason: FinishReason.STOP,
-        },
-      ],
-      usageMetadata: buildUsageMeta(chatResponse.usage),
-      modelVersion: chatResponse.model ?? chatResponse.model_id ?? 'unknown',
-      responseId:
-        chatResponse.id ?? chatResponse.created_at ?? new Date().toISOString(),
-    };
+    return makeLastChunk(chatResponse);
   }
 
   if (!firstChoice) {
@@ -87,16 +78,10 @@ export function convertWatsonxStreamChunkToGemini(
     return null;
   }
 
-  // delta.content または message.content を取得
-  const deltaContent =
-    firstChoice.delta?.content ?? firstChoice.message?.content;
-
-  // tool_calls の処理
-  const toolCalls =
-    firstChoice.delta?.tool_calls || firstChoice.message?.tool_calls;
-
-  // parts配列を構築
-  const parts = buildParts(deltaContent, toolCalls);
+  const deltaContent = firstChoice.delta?.content;
+  const toolCalls = firstChoice.delta?.tool_calls ?? [];
+  const functionCalls = convertWatsonxToolCallsToGemini(toolCalls);
+  const parts = buildParts(deltaContent, functionCalls);
 
   // parts が空でも、finish_reason がある場合は変換
   if (parts.length > 0 || firstChoice.finish_reason) {
@@ -110,14 +95,18 @@ export function convertWatsonxStreamChunkToGemini(
             role: 'model',
             parts: parts.length > 0 ? parts : [{ text: '' }],
           },
-          finishReason:
-            firstChoice.finish_reason?.toUpperCase() ?? 'NOT_FINISHED',
+          finishReason: mapFinishReason(firstChoice.finish_reason),
         },
       ],
       usageMetadata: buildUsageMeta(chatResponse.usage),
-      modelVersion: chatResponse.model ?? chatResponse.model_id ?? 'unknown',
+      modelVersion: chatResponse.model_id ?? 'unknown',
       responseId:
         chatResponse.id ?? chatResponse.created_at ?? new Date().toISOString(),
+      text: undefined,
+      data: undefined,
+      functionCalls: undefined,
+      executableCode: undefined,
+      codeExecutionResult: undefined,
     };
   }
 
@@ -141,38 +130,111 @@ function buildUsageMeta(usage: any): any {
 }
 
 /**
- * テキストコンテンツとtool_callsからparts配列を構築
+ * Watsonx tool_calls を Gemini functionCall 形式に変換
  */
-function buildParts(
-  textContent: string | undefined,
-  toolCalls: any[] | undefined,
-): any[] {
-  const parts: any[] = [];
+export function convertWatsonxToolCallsToGemini(
+  toolCalls: WatsonXAI.TextChatToolCall[],
+): FunctionCall[] {
+  return toolCalls.map((toolCall) => {
+    let parsedArgs = {};
+    try {
+      // Watsonx returns arguments as a JSON string
+      parsedArgs = JSON.parse(toolCall.function.arguments);
+    } catch (error) {
+      watsonxLogger.error(
+        `Failed to parse tool arguments: ${error}, arguments: ${toolCall.function.arguments}`,
+      );
+    }
 
-  if (textContent) {
-    parts.push({ text: textContent });
+    return {
+      id: toolCall.id,
+      name: toolCall.function.name,
+      args: parsedArgs,
+    };
+  });
+}
+
+function makeLastChunk(chatResponse: any): GenerateContentResponse {
+  watsonxLogger.debug(
+    'Final chunk with usage info only - returning final response',
+  );
+  return {
+    candidates: [
+      {
+        content: {
+          role: 'model',
+          parts: [{ text: '' }],
+        },
+        finishReason: FinishReason.STOP,
+      },
+    ],
+    usageMetadata: buildUsageMeta(chatResponse.usage),
+    modelVersion: chatResponse.model_id ?? 'unknown',
+    responseId:
+      chatResponse.id ?? chatResponse.created_at ?? new Date().toISOString(),
+    text: undefined,
+    data: undefined,
+    functionCalls: undefined,
+    executableCode: undefined,
+    codeExecutionResult: undefined,
+  };
+}
+
+/**
+ * Watsonx finish_reason を Gemini FinishReason enum に変換
+ */
+function mapFinishReason(
+  watsonxFinishReason: string | undefined,
+): FinishReason | undefined {
+  if (!watsonxFinishReason) {
+    return undefined;
   }
 
-  if (toolCalls && toolCalls.length > 0) {
-    const functionCalls = convertWatsonxToolCallsToGemini(toolCalls);
-    parts.push(...functionCalls);
+  const upperReason = watsonxFinishReason.toUpperCase();
+
+  // Watsonx の finish_reason を Gemini の FinishReason にマッピング
+  switch (upperReason) {
+    case 'STOP':
+    case 'END_TURN':
+      return FinishReason.STOP;
+    case 'MAX_TOKENS':
+    case 'LENGTH':
+      return FinishReason.MAX_TOKENS;
+    case 'SAFETY':
+    case 'CONTENT_FILTER':
+      return FinishReason.SAFETY;
+    case 'RECITATION':
+      return FinishReason.RECITATION;
+    case 'TOOL_CALLS':
+    case 'FUNCTION_CALL':
+      return FinishReason.STOP; // Tool calls は通常 STOP として扱う
+    default:
+      // 未知の理由の場合は OTHER を使用
+      watsonxLogger.error(
+        `Unknown finish_reason: ${watsonxFinishReason}, mapping to OTHER`,
+      );
+      return FinishReason.OTHER;
+  }
+}
+
+/**
+ * delta.content と tool_calls から Part[] を構築
+ */
+function buildParts(
+  text: string | undefined,
+  functionCalls: FunctionCall[],
+): Part[] {
+  const parts: Part[] = [];
+
+  if (text) {
+    parts.push({ text });
+  }
+
+  for (const functionCall of functionCalls) {
+    parts.push({ functionCall });
   }
 
   return parts;
 }
 
-/**
- * Watsonx tool_calls を Gemini functionCall 形式に変換
- */
-export function convertWatsonxToolCallsToGemini(toolCalls: any[]): any[] {
-  return toolCalls.map((toolCall: any) => ({
-    functionCall: {
-      name: toolCall.function?.name || '',
-      args: toolCall.function?.arguments
-        ? typeof toolCall.function.arguments === 'string'
-          ? JSON.parse(toolCall.function.arguments)
-          : toolCall.function.arguments
-        : {},
-    },
-  }));
-}
+// Made with Bob

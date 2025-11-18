@@ -5,6 +5,7 @@
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import type { Stream } from '@ibm-cloud/watsonx-ai';
 import { WatsonXAI } from '@ibm-cloud/watsonx-ai';
 import { IamAuthenticator } from 'ibm-cloud-sdk-core';
 import { getValidatedWatsonxCredentials } from './watsonxAuthProvider.js';
@@ -13,12 +14,15 @@ import {
   convertWatsonxResponseToGemini,
   convertWatsonxStreamChunkToGemini,
 } from './responseConverter.js';
+import { ToolCallsAccumulator } from './toolCallsAccumulator.js';
 import type { ContentGenerator } from '../core/contentGenerator.js';
 import { watsonxLogger } from './fileLogger.js';
-import type {
-  GenerateContentParameters,
-  GenerateContentResponse,
+import {
+  FinishReason,
+  type GenerateContentParameters,
+  type GenerateContentResponse,
 } from '@google/genai';
+
 type TextChatParams = Parameters<InstanceType<typeof WatsonXAI>['textChat']>[0];
 
 /**
@@ -71,57 +75,91 @@ export class WatsonxClientAdapter implements ContentGenerator {
     );
 
     try {
-      // Watsonx SDK の textChatStream を使用
-      const stream = await this.client.textChatStream(watsonxParams);
+      const stream: Stream<string> =
+        await this.client.textChatStream(watsonxParams);
 
       async function* generator() {
+        const toolCallsAcc = new ToolCallsAccumulator();
+
         for await (const chunk of stream) {
-          watsonxLogger.debug(`Stream chunk: ${JSON.stringify(chunk)}`);
+          // watsonxLogger.debug(`Stream chunk: ${JSON.stringify(chunk)}`);
 
-          let chatResponse: any;
-          if (typeof chunk === 'string') {
-            if (!chunk.startsWith('data: ')) {
-              continue;
-            }
-
-            const jsonStr = chunk.substring(6).trim();
-            if (jsonStr === '[DONE]') {
-              watsonxLogger.debug(`Received DONE message, ending stream`);
-              break;
-            }
-
-            try {
-              chatResponse = JSON.parse(jsonStr);
-              watsonxLogger.debug(`Successfully parsed SSE data`);
-            } catch (e) {
-              watsonxLogger.error(
-                `Failed to parse SSE chunk: ${e}, jsonStr was: ${jsonStr.substring(0, 150)}`,
-              );
-              continue;
-            }
-          } else {
-            // オブジェクト形式の場合
-            chatResponse = (chunk as any).result ?? chunk;
-          }
-
-          if (!chatResponse) {
-            watsonxLogger.debug('No chatResponse to process, continuing');
+          if (!chunk.startsWith('data: ')) {
             continue;
           }
 
-          // Watsonx response chunk を Gemini 形式に変換
-          const geminiChunk = convertWatsonxStreamChunkToGemini(chatResponse);
+          const jsonStr = chunk.substring(6).trim();
+          const chatResponse: WatsonXAI.TextChatStreamResponse =
+            JSON.parse(jsonStr);
+          watsonxLogger.debug(
+            `chatResponse: ${JSON.stringify(chatResponse, null, 2)}`,
+          );
 
-          if (geminiChunk) {
-            watsonxLogger.debug(`Yielding gemini chunk`);
-            yield geminiChunk;
+          // delta contentを取得
+          const choices = chatResponse.choices;
+          const deltaToolCalls = choices[0]?.delta?.tool_calls;
+          const finishReason = choices[0]?.finish_reason;
+
+          // tool_callsを累積
+          if (deltaToolCalls && deltaToolCalls.length > 0) {
+            toolCallsAcc.addChunk(deltaToolCalls);
+          }
+
+          // finish_reason が 'tool_calls' の場合、累積完了
+          if (finishReason === 'tool_calls') {
+            toolCallsAcc.markComplete();
+
+            const functionCalls = toolCallsAcc.getCompletedCalls();
+            if (functionCalls.length > 0) {
+              watsonxLogger.debug(
+                `Yielding completed tool calls: ${JSON.stringify(functionCalls, null, 2)}`,
+              );
+
+              // tool_callsを含むGeminiレスポンスを直接作成
+              const geminiChunk: GenerateContentResponse = {
+                candidates: [
+                  {
+                    content: {
+                      role: 'model',
+                      parts: functionCalls.map((fc) => ({ functionCall: fc })),
+                    },
+                    finishReason: FinishReason.STOP,
+                  },
+                ],
+                usageMetadata: undefined,
+                modelVersion: chatResponse.model_id || 'unknown',
+                responseId: chatResponse.id || new Date().toISOString(),
+                text: undefined,
+                data: undefined,
+                functionCalls,
+                executableCode: undefined,
+                codeExecutionResult: undefined,
+              };
+
+              yield geminiChunk;
+            }
+
+            // アキュムレータをクリア
+            toolCallsAcc.clear();
           } else {
-            watsonxLogger.debug(
-              `convertWatsonxStreamChunkToGemini returned null, not yielding`,
-            );
+            // tool_callsを含むチャンクは累積中のためスキップ
+            if (deltaToolCalls && deltaToolCalls.length > 0) {
+              watsonxLogger.debug(
+                'Accumulating tool calls, skipping chunk conversion',
+              );
+              continue;
+            }
+
+            // テキストコンテンツのみの通常チャンク処理
+            const geminiChunk = convertWatsonxStreamChunkToGemini(chatResponse);
+
+            if (geminiChunk) {
+              yield geminiChunk;
+            }
           }
         }
       }
+
       return generator();
     } catch (error) {
       watsonxLogger.error(`Stream error: ${error}`);
@@ -185,3 +223,5 @@ export class WatsonxClientAdapter implements ContentGenerator {
     };
   }
 }
+
+// Made with Bob
