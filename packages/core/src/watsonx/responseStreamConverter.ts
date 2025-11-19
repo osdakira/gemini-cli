@@ -76,6 +76,10 @@ export async function* processWatsonxStreamToGemini(
       const geminiChunk = convertWatsonxStreamChunkToGemini(chatResponse);
 
       if (geminiChunk) {
+        watsonxLogger.debug(
+          `geminiChunk: ${JSON.stringify(geminiChunk, null, 2)}`,
+        );
+
         yield geminiChunk;
       }
     }
@@ -240,7 +244,7 @@ function makeToolCallsResponse(
   // tool_calls を含む Gemini レスポンスを構築
   const geminiChunk = buildGeminiResponse({
     parts: functionCalls.map((fc) => ({ functionCall: fc })),
-    finishReason: FinishReason.STOP,
+    finishReason: undefined,
     usageMetadata: undefined,
     modelVersion: chatResponse.model_id,
     responseId: chatResponse.id,

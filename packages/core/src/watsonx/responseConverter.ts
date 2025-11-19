@@ -113,7 +113,8 @@ export function mapFinishReason(
       return FinishReason.RECITATION;
     case 'TOOL_CALLS':
     case 'FUNCTION_CALL':
-      return FinishReason.STOP; // Tool calls は通常 STOP として扱う
+      // ツール呼び出しの場合はundefinedを返す（会話は継続中）
+      return undefined;
     default:
       // 未知の理由の場合は OTHER を使用
       watsonxLogger.error(

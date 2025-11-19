@@ -9,6 +9,7 @@ import type {
   GenerateContentConfig,
   GenerateContentParameters,
   ToolListUnion,
+  Content,
 } from '@google/genai';
 import { watsonxLogger } from './fileLogger.js';
 
@@ -168,20 +169,72 @@ export function buildMessages(
   }
 
   // ContentListUnionを配列に正規化
+  // export declare type ContentListUnion = Content | Content[] | PartUnion | PartUnion[];
+  // export declare interface Content { parts?: Part[], role?: string }
+  // export declare type PartUnion = Part | string;
+
   const contentsArray = Array.isArray(params.contents)
     ? params.contents
     : [params.contents];
 
-  messages.push(
-    ...contentsArray.map((x: any) => {
-      // Geminiの'model'ロールをWatsonx/OpenAIの'assistant'にマッピング
-      const role = x.role === 'model' ? 'assistant' : x.role;
-      return {
+  for (const item of contentsArray) {
+    // Content型として扱う（文字列の場合はスキップ）
+    if (typeof item === 'string') continue;
+
+    const x = item as Content;
+
+    // Geminiの'model'ロールをWatsonx/OpenAIの'assistant'にマッピング
+    const role = x.role === 'model' ? 'assistant' : x.role;
+
+    // tool_calls (functionCall) を処理
+    const toolCalls = (x.parts || [])
+      .filter((p: any) => p.functionCall)
+      .map((p: any) => ({
+        id: p.functionCall.id || `call-${Date.now()}`,
+        type: 'function' as const,
+        function: {
+          name: p.functionCall.name,
+          arguments: JSON.stringify(p.functionCall.args || {}),
+        },
+      }));
+
+    // テキストコンテンツを抽出
+    const textContent = (x.parts || [])
+      .filter((p: any) => p.text)
+      .map((p: any) => p.text)
+      .join('');
+
+    // functionResponse がある場合は tool メッセージとして追加
+    const hasFunctionResponse = (x.parts || []).some(
+      (p: any) => p.functionResponse,
+    );
+
+    if (hasFunctionResponse) {
+      for (const p of x.parts || []) {
+        if ((p as any).functionResponse) {
+          const fr = (p as any).functionResponse;
+          messages.push({
+            role: 'tool' as any,
+            tool_call_id: fr.id,
+            name: fr.name,
+            content: JSON.stringify(fr.response || {}),
+          } as any);
+        }
+      }
+    } else {
+      // 通常のメッセージ
+      const message: any = {
         role,
-        content: x.parts.map((p: any) => p.text).join(''),
+        content: textContent,
       };
-    }),
-  );
+
+      if (toolCalls.length > 0) {
+        message.tool_calls = toolCalls;
+      }
+
+      messages.push(message);
+    }
+  }
 
   return messages;
 }
