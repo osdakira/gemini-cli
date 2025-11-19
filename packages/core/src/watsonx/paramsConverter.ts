@@ -10,6 +10,7 @@ import type {
   GenerateContentParameters,
   ToolListUnion,
   Content,
+  Part,
 } from '@google/genai';
 import { watsonxLogger } from './fileLogger.js';
 
@@ -24,8 +25,10 @@ export function mapGeminiModelToWatsonx(geminiModel: string): string {
   const modelMap: Record<string, string> = {
     // Gemini Flash Lite モデル
     'gemini-2.5-flash-lite': 'ibm/granite-3-3-8b-instruct',
+    // 'gemini-2.5-flash-lite': 'openai/gpt-oss-120b',
     // Gemini Flash モデル
     'gemini-2.5-flash': 'ibm/granite-3-3-8b-instruct',
+    // 'gemini-2.5-flash': 'openai/gpt-oss-120b',
     // Gemini Pro モデル
     'gemini-2.5-pro': 'openai/gpt-oss-120b',
     // 必要に応じて他のマッピングを追加
@@ -156,6 +159,21 @@ export function convertGeminiToolsToWatsonx(geminiTools: ToolListUnion): any[] {
 /**
  * Gemini の contents から Watsonx の messages 形式に変換
  */
+interface ToolCall {
+  id: string;
+  type: 'function';
+  function: {
+    name: string;
+    arguments: string;
+  };
+}
+
+interface AssistantMessage {
+  role: string;
+  content: string;
+  tool_calls?: ToolCall[];
+}
+
 export function buildMessages(
   params: GenerateContentParameters,
 ): WatsonXAI.TextChatMessages[] {
@@ -168,73 +186,78 @@ export function buildMessages(
     });
   }
 
-  // ContentListUnionを配列に正規化
-  // export declare type ContentListUnion = Content | Content[] | PartUnion | PartUnion[];
-  // export declare interface Content { parts?: Part[], role?: string }
-  // export declare type PartUnion = Part | string;
-
   const contentsArray = Array.isArray(params.contents)
     ? params.contents
     : [params.contents];
 
   for (const item of contentsArray) {
-    // Content型として扱う（文字列の場合はスキップ）
-    if (typeof item === 'string') continue;
+    if (typeof item === 'string') {
+      messages.push({ role: 'user', content: item });
+      continue;
+    }
 
-    const x = item as Content;
-
-    // Geminiの'model'ロールをWatsonx/OpenAIの'assistant'にマッピング
-    const role = x.role === 'model' ? 'assistant' : x.role;
-
-    // tool_calls (functionCall) を処理
-    const toolCalls = (x.parts || [])
-      .filter((p: any) => p.functionCall)
-      .map((p: any) => ({
-        id: p.functionCall.id || `call-${Date.now()}`,
-        type: 'function' as const,
-        function: {
-          name: p.functionCall.name,
-          arguments: JSON.stringify(p.functionCall.args || {}),
-        },
-      }));
-
-    // テキストコンテンツを抽出
-    const textContent = (x.parts || [])
-      .filter((p: any) => p.text)
-      .map((p: any) => p.text)
-      .join('');
-
-    // functionResponse がある場合は tool メッセージとして追加
-    const hasFunctionResponse = (x.parts || []).some(
-      (p: any) => p.functionResponse,
-    );
-
-    if (hasFunctionResponse) {
-      for (const p of x.parts || []) {
-        if ((p as any).functionResponse) {
-          const fr = (p as any).functionResponse;
-          messages.push({
-            role: 'tool' as any,
-            tool_call_id: fr.id,
-            name: fr.name,
-            content: JSON.stringify(fr.response || {}),
-          } as any);
-        }
-      }
+    if ('parts' in item) {
+      messages.push(...processContent(item));
     } else {
-      // 通常のメッセージ
-      const message: any = {
-        role,
-        content: textContent,
-      };
-
-      if (toolCalls.length > 0) {
-        message.tool_calls = toolCalls;
-      }
-
-      messages.push(message);
+      messages.push(...processContent({ role: 'user', parts: [item as Part] }));
     }
   }
 
   return messages;
+}
+
+function processContent(content: Content): WatsonXAI.TextChatMessages[] {
+  const parts = content.parts || [];
+
+  // Tool messages (functionResponse)
+  const toolMessages = parts
+    .filter(
+      (p): p is Part & { functionResponse: any } =>
+        'functionResponse' in p && p.functionResponse != null,
+    )
+    .map((p) => ({
+      role: 'tool' as const,
+      tool_call_id: p.functionResponse.id,
+      name: p.functionResponse.name,
+      content: JSON.stringify(p.functionResponse.response || {}),
+    }));
+
+  if (toolMessages.length > 0) {
+    return toolMessages;
+  }
+
+  // Regular message
+  const role = content.role === 'model' ? 'assistant' : content.role || 'user';
+  const toolCalls = parts
+    .filter(
+      (p): p is Part & { functionCall: any } =>
+        'functionCall' in p && p.functionCall != null,
+    )
+    .map((p) => ({
+      id: p.functionCall.id || `call-${Date.now()}`,
+      type: 'function' as const,
+      function: {
+        name: p.functionCall.name,
+        arguments: JSON.stringify(p.functionCall.args || {}),
+      },
+    }));
+
+  const text = parts
+    .filter(
+      (p): p is Part & { text: string } =>
+        'text' in p && typeof p.text === 'string',
+    )
+    .map((p) => p.text)
+    .join('');
+
+  if (!text && toolCalls.length === 0) {
+    return [];
+  }
+
+  const message: AssistantMessage = { role, content: text };
+  if (toolCalls.length > 0) {
+    message.tool_calls = toolCalls;
+  }
+
+  return [message];
 }
