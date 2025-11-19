@@ -10,10 +10,8 @@ import { WatsonXAI } from '@ibm-cloud/watsonx-ai';
 import { IamAuthenticator } from 'ibm-cloud-sdk-core';
 import { getValidatedWatsonxCredentials } from './watsonxAuthProvider.js';
 import { convertGeminiParamsToWatsonx } from './paramsConverter.js';
-import {
-  convertWatsonxResponseToGemini,
-  processWatsonxStreamToGemini,
-} from './responseConverter.js';
+import { convertWatsonxResponseToGemini } from './responseConverter.js';
+import { processWatsonxStreamToGemini } from './responseStreamConverter.js';
 import type { ContentGenerator } from '../core/contentGenerator.js';
 import { watsonxLogger } from './fileLogger.js';
 import {
