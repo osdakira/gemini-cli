@@ -645,7 +645,7 @@ included directory memory
   describe('loadEnvironmentMemory', () => {
     it('should load extension memory', async () => {
       const extFile = await createTestFile(
-        path.join(testRootDir, 'ext', 'GEMINI.md'),
+        path.join(testRootDir, 'ext', 'AGENTS.md'),
         'Extension content',
       );
       const mockExtensionLoader = new SimpleExtensionLoader([
