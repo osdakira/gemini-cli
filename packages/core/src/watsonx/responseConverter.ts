@@ -102,6 +102,7 @@ export function mapFinishReason(
   switch (upperReason) {
     case 'STOP':
     case 'END_TURN':
+    case 'ATTEMPT_COMPLETION':
       return FinishReason.STOP;
     case 'MAX_TOKENS':
     case 'LENGTH':
