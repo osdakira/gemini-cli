@@ -23,7 +23,6 @@ export function convertWatsonxResponseToGemini(
   );
 
   const firstChoice = textChatResponse.choices[0];
-
   const message = firstChoice?.message;
   const content = message?.content ?? '';
 
@@ -31,25 +30,14 @@ export function convertWatsonxResponseToGemini(
   const functionCalls = convertWatsonxToolCallsToGemini(toolCalls);
   const parts = buildParts(content, functionCalls);
 
-  const geminiResponse: GenerateContentResponse = {
-    candidates: [
-      {
-        content: {
-          role: 'model',
-          parts: parts.length > 0 ? parts : [{ text: '' }],
-        },
-        finishReason: mapFinishReason(firstChoice?.finish_reason),
-      },
-    ],
+  const geminiResponse = buildGeminiResponse({
+    parts,
+    finishReason: mapFinishReason(firstChoice?.finish_reason),
     usageMetadata: buildUsageMeta(textChatResponse.usage),
-    modelVersion: textChatResponse.model_id ?? 'unknown',
-    responseId: textChatResponse.created_at ?? new Date().toISOString(),
-    text: undefined,
-    data: undefined,
+    modelVersion: textChatResponse.model_id,
+    responseId: textChatResponse.created_at,
     functionCalls: functionCalls.length > 0 ? functionCalls : undefined,
-    executableCode: undefined,
-    codeExecutionResult: undefined,
-  };
+  });
 
   watsonxLogger.debug(
     `Transformed response: ${JSON.stringify(geminiResponse, null, 2)}`,
@@ -153,4 +141,44 @@ export function buildParts(
   }
 
   return parts;
+}
+
+/**
+ * 共通の GenerateContentResponse 構築パラメータ
+ */
+export interface GeminiResponseParams {
+  parts: Part[];
+  finishReason?: FinishReason;
+  usageMetadata?: any;
+  modelVersion?: string;
+  responseId?: string;
+  functionCalls?: FunctionCall[];
+}
+
+/**
+ * GenerateContentResponse を構築する汎用ヘルパー関数
+ */
+export function buildGeminiResponse(
+  params: GeminiResponseParams,
+): GenerateContentResponse {
+  const parts = params.parts.length > 0 ? params.parts : [{ text: '' }];
+  return {
+    candidates: [
+      {
+        content: {
+          role: 'model',
+          parts,
+        },
+        finishReason: params.finishReason,
+      },
+    ],
+    usageMetadata: params.usageMetadata,
+    modelVersion: params.modelVersion ?? 'unknown',
+    responseId: params.responseId ?? new Date().toISOString(),
+    text: undefined,
+    data: undefined,
+    functionCalls: params.functionCalls,
+    executableCode: undefined,
+    codeExecutionResult: undefined,
+  };
 }

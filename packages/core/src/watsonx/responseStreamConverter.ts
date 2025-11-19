@@ -16,6 +16,7 @@ import {
   buildUsageMeta,
   mapFinishReason,
   buildParts,
+  buildGeminiResponse,
 } from './responseConverter.js';
 
 /**
@@ -33,7 +34,7 @@ export async function* processWatsonxStreamToGemini(
   const toolCallsAcc = new ToolCallsAccumulator();
 
   for await (const chunk of stream) {
-    watsonxLogger.debug(`chunk: ${JSON.stringify(chunk, null, 2)}`);
+    // watsonxLogger.debug(`chunk: ${JSON.stringify(chunk, null, 2)}`);
 
     // SSE形式のチェック: ' ' (6文字) で始まるか確認
     if (!chunk.startsWith('data: ')) {
@@ -49,9 +50,9 @@ export async function* processWatsonxStreamToGemini(
     );
 
     // delta content を取得
-    const choice = chatResponse.choices[0];
-    const deltaToolCalls = choice?.delta?.tool_calls;
-    const finishReason = choice?.finish_reason;
+    const firstChoice = chatResponse.choices?.[0];
+    const deltaToolCalls = firstChoice?.delta?.tool_calls;
+    const finishReason = firstChoice?.finish_reason;
 
     // tool_calls を累積
     if (deltaToolCalls && deltaToolCalls.length > 0) {
@@ -60,38 +61,8 @@ export async function* processWatsonxStreamToGemini(
 
     // finish_reason が 'tool_calls' の場合、累積完了
     if (finishReason === 'tool_calls') {
-      toolCallsAcc.markComplete();
-      const functionCalls = toolCallsAcc.getCompletedCalls();
-      toolCallsAcc.clear();
-
-      if (functionCalls.length > 0) {
-        watsonxLogger.debug(
-          `Yielding completed tool calls: ${JSON.stringify(functionCalls, null, 2)}`,
-        );
-
-        // tool_calls を含む Gemini レスポンスを直接作成
-        const geminiChunk: GenerateContentResponse = {
-          candidates: [
-            {
-              content: {
-                role: 'model',
-                parts: functionCalls.map((fc) => ({ functionCall: fc })),
-              },
-              finishReason: FinishReason.STOP,
-            },
-          ],
-          usageMetadata: undefined,
-          modelVersion: chatResponse.model_id || 'unknown',
-          responseId: chatResponse.id || new Date().toISOString(),
-          text: undefined,
-          data: undefined,
-          functionCalls,
-          executableCode: undefined,
-          codeExecutionResult: undefined,
-        };
-
-        yield geminiChunk;
-      }
+      const geminiChunk = makeToolCallsResponse(toolCallsAcc, chatResponse);
+      yield geminiChunk;
     } else {
       // tool_calls を含むチャンクは累積中のためスキップ
       if (deltaToolCalls && deltaToolCalls.length > 0) {
@@ -124,7 +95,7 @@ export function convertWatsonxStreamChunkToGemini(
   const firstChoice = chatResponse.choices?.[0];
   // choices が空の場合でも usage 情報がある場合は最終チャンクとして処理
   if (!firstChoice && chatResponse.usage) {
-    return makeLastChunk(chatResponse);
+    return makeUsageChunk(chatResponse);
   }
 
   if (!firstChoice) {
@@ -142,26 +113,14 @@ export function convertWatsonxStreamChunkToGemini(
     watsonxLogger.debug(
       `Returning chunk with parts.length=${parts.length}, finish_reason=${firstChoice.finish_reason}`,
     );
-    return {
-      candidates: [
-        {
-          content: {
-            role: 'model',
-            parts: parts.length > 0 ? parts : [{ text: '' }],
-          },
-          finishReason: mapFinishReason(firstChoice.finish_reason),
-        },
-      ],
+    return buildGeminiResponse({
+      parts,
+      finishReason: mapFinishReason(firstChoice.finish_reason),
       usageMetadata: buildUsageMeta(chatResponse.usage),
-      modelVersion: chatResponse.model_id ?? 'unknown',
-      responseId:
-        chatResponse.id ?? chatResponse.created_at ?? new Date().toISOString(),
-      text: undefined,
-      data: undefined,
+      modelVersion: chatResponse.model_id,
+      responseId: chatResponse.id ?? chatResponse.created_at,
       functionCalls: functionCalls.length > 0 ? functionCalls : undefined,
-      executableCode: undefined,
-      codeExecutionResult: undefined,
-    };
+    });
   }
 
   watsonxLogger.debug('No parts and no finish_reason, returning null');
@@ -171,30 +130,18 @@ export function convertWatsonxStreamChunkToGemini(
 /**
  * 最終チャンク（usage情報のみ）を作成
  */
-function makeLastChunk(chatResponse: any): GenerateContentResponse {
+function makeUsageChunk(chatResponse: any): GenerateContentResponse {
   watsonxLogger.debug(
     'Final chunk with usage info only - returning final response',
   );
-  return {
-    candidates: [
-      {
-        content: {
-          role: 'model',
-          parts: [{ text: '' }],
-        },
-        finishReason: FinishReason.STOP,
-      },
-    ],
+  return buildGeminiResponse({
+    parts: [{ text: '' }],
+    finishReason: FinishReason.STOP,
     usageMetadata: buildUsageMeta(chatResponse.usage),
-    modelVersion: chatResponse.model_id ?? 'unknown',
-    responseId:
-      chatResponse.id ?? chatResponse.created_at ?? new Date().toISOString(),
-    text: undefined,
-    data: undefined,
+    modelVersion: chatResponse.model_id,
+    responseId: chatResponse.id ?? chatResponse.created_at,
     functionCalls: undefined,
-    executableCode: undefined,
-    codeExecutionResult: undefined,
-  };
+  });
 }
 
 /**
@@ -204,14 +151,13 @@ interface AccumulatedToolCall {
   id?: string;
   name: string;
   arguments: string;
-  complete: boolean;
 }
 
 /**
  * tool_callsの累積状態を管理（内部用クラス）
  */
 class ToolCallsAccumulator {
-  private accumulated: Map<number, AccumulatedToolCall> = new Map();
+  private accumulated: Map<string, AccumulatedToolCall> = new Map();
 
   /**
    * ストリーミングチャンクからtool_callsを追加/更新
@@ -227,7 +173,6 @@ class ToolCallsAccumulator {
           id: toolCall.id,
           name: toolCall.function?.name || '',
           arguments: toolCall.function?.arguments || '',
-          complete: false,
         });
       } else {
         // 既存のtool_callに追加
@@ -245,25 +190,12 @@ class ToolCallsAccumulator {
   }
 
   /**
-   * finish_reasonが'tool_calls'の場合、すべてのtool_callsを完了とマーク
-   */
-  markComplete(): void {
-    for (const toolCall of this.accumulated.values()) {
-      toolCall.complete = true;
-    }
-  }
-
-  /**
    * 完了したtool_callsをFunctionCall配列に変換
    */
   getCompletedCalls(): FunctionCall[] {
     const completed: FunctionCall[] = [];
 
     for (const [index, toolCall] of this.accumulated.entries()) {
-      if (!toolCall.complete) {
-        continue;
-      }
-
       let parsedArgs = {};
       if (toolCall.arguments) {
         try {
@@ -276,11 +208,13 @@ class ToolCallsAccumulator {
       }
 
       completed.push({
-        id: toolCall.id || `tool-${index}`,
+        id: toolCall.id,
         name: toolCall.name,
         args: parsedArgs,
       });
     }
+
+    this.clear();
 
     return completed;
   }
@@ -291,4 +225,26 @@ class ToolCallsAccumulator {
   clear(): void {
     this.accumulated.clear();
   }
+}
+
+function makeToolCallsResponse(
+  toolCallsAcc: ToolCallsAccumulator,
+  chatResponse: WatsonXAI.TextChatStreamResponse,
+): GenerateContentResponse {
+  const functionCalls = toolCallsAcc.getCompletedCalls();
+
+  watsonxLogger.debug(
+    `Yielding completed tool calls: ${JSON.stringify(functionCalls, null, 2)}`,
+  );
+
+  // tool_calls を含む Gemini レスポンスを構築
+  const geminiChunk = buildGeminiResponse({
+    parts: functionCalls.map((fc) => ({ functionCall: fc })),
+    finishReason: FinishReason.STOP,
+    usageMetadata: undefined,
+    modelVersion: chatResponse.model_id,
+    responseId: chatResponse.id,
+    functionCalls,
+  });
+  return geminiChunk;
 }
