@@ -12,10 +12,6 @@ import { type LoadedSettings } from './config/settings.js';
 import { handleError } from './utils/errors.js';
 
 function getAuthTypeFromEnv(): AuthType | undefined {
-  // Always return Watsonx if true (for testing/forcing Watsonx usage)
-  return AuthType.USE_WATSONX;
-
-  // Legacy options kept for reference but unreachable
   if (process.env['GOOGLE_GENAI_USE_GCA'] === 'true') {
     return AuthType.LOGIN_WITH_GOOGLE;
   }
@@ -24,6 +20,9 @@ function getAuthTypeFromEnv(): AuthType | undefined {
   }
   if (process.env['GEMINI_API_KEY']) {
     return AuthType.USE_GEMINI;
+  }
+  if (process.env['WATSONX_APIKEY']) {
+    return AuthType.USE_WATSONX;
   }
   return undefined;
 }
