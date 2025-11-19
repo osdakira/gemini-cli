@@ -45,9 +45,9 @@ export async function* processWatsonxStreamToGemini(
     const jsonStr = chunk.substring(6).trim();
     const chatResponse: WatsonXAI.TextChatStreamResponse = JSON.parse(jsonStr);
 
-    watsonxLogger.debug(
-      `chatResponse: ${JSON.stringify(chatResponse, null, 2)}`,
-    );
+    // watsonxLogger.debug(
+    //   `chatResponse: ${JSON.stringify(chatResponse, null, 2)}`,
+    // );
 
     // delta content を取得
     const firstChoice = chatResponse.choices?.[0];
@@ -66,9 +66,9 @@ export async function* processWatsonxStreamToGemini(
     } else {
       // tool_calls を含むチャンクは累積中のためスキップ
       if (deltaToolCalls && deltaToolCalls.length > 0) {
-        watsonxLogger.debug(
-          'Accumulating tool calls, skipping chunk conversion',
-        );
+        // watsonxLogger.debug(
+        //   'Accumulating tool calls, skipping chunk conversion',
+        // );
         continue;
       }
 
@@ -88,18 +88,21 @@ export async function* processWatsonxStreamToGemini(
 export function convertWatsonxStreamChunkToGemini(
   chatResponse: WatsonXAI.TextChatStreamResponse,
 ): GenerateContentResponse | null {
-  watsonxLogger.debug(
-    `convertWatsonxStreamChunkToGemini called with: ${JSON.stringify(chatResponse)}`,
-  );
+  // watsonxLogger.debug(
+  //   `convertWatsonxStreamChunkToGemini called with: ${JSON.stringify(chatResponse)}`,
+  // );
 
   const firstChoice = chatResponse.choices?.[0];
   // choices が空の場合でも usage 情報がある場合は最終チャンクとして処理
   if (!firstChoice && chatResponse.usage) {
+    watsonxLogger.debug(
+      'Final chunk with usage info only - returning final response',
+    );
     return makeUsageChunk(chatResponse);
   }
 
   if (!firstChoice) {
-    watsonxLogger.debug('No firstChoice and no usage, returning null');
+    // watsonxLogger.debug('No firstChoice and no usage, returning null');
     return null;
   }
 
@@ -110,9 +113,9 @@ export function convertWatsonxStreamChunkToGemini(
 
   // parts が空でも、finish_reason がある場合は変換
   if (parts.length > 0 || firstChoice.finish_reason) {
-    watsonxLogger.debug(
-      `Returning chunk with parts.length=${parts.length}, finish_reason=${firstChoice.finish_reason}`,
-    );
+    // watsonxLogger.debug(
+    //   `Returning chunk with parts.length=${parts.length}, finish_reason=${firstChoice.finish_reason}`,
+    // );
     return buildGeminiResponse({
       parts,
       finishReason: mapFinishReason(firstChoice.finish_reason),
@@ -123,7 +126,7 @@ export function convertWatsonxStreamChunkToGemini(
     });
   }
 
-  watsonxLogger.debug('No parts and no finish_reason, returning null');
+  // watsonxLogger.debug('No parts and no finish_reason, returning null');
   return null;
 }
 
@@ -131,9 +134,6 @@ export function convertWatsonxStreamChunkToGemini(
  * 最終チャンク（usage情報のみ）を作成
  */
 function makeUsageChunk(chatResponse: any): GenerateContentResponse {
-  watsonxLogger.debug(
-    'Final chunk with usage info only - returning final response',
-  );
   return buildGeminiResponse({
     parts: [{ text: '' }],
     finishReason: FinishReason.STOP,

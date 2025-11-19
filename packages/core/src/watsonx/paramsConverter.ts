@@ -52,9 +52,17 @@ export function convertGeminiParamsToWatsonx(
   params: GenerateContentParameters,
   projectId: string,
 ): TextChatParams {
-  watsonxLogger.debug(
-    `Converting Gemini params to Watsonx: ${JSON.stringify(params, null, 2)}`,
-  );
+  // watsonxLogger.debug(
+  //   `Converting Gemini params to Watsonx: ${JSON.stringify(params, null, 2)}`,
+  // );
+
+  const { config: config1, ...withoutConfig } = params;
+  const { systemInstruction: _, ...withoutsystemInstruction } = config1 ?? {};
+  const debug1 = {
+    config: withoutsystemInstruction,
+    ...withoutConfig,
+  };
+  watsonxLogger.debug(`Request messages: ${JSON.stringify(debug1, null, 2)}`);
 
   const config: GenerateContentConfig = params.config || {};
 
@@ -86,15 +94,22 @@ export function convertGeminiParamsToWatsonx(
     ...(responseFormat && { responseFormat }),
   };
 
-  if (config['topK'] !== undefined) {
-    watsonxLogger.debug(
-      `topK parameter is not supported in Watsonx TextChatParams and will be ignored: ${config['topK']}`,
-    );
-  }
+  // if (config['topK'] !== undefined) {
+  //   watsonxLogger.debug(
+  //     `topK parameter is not supported in Watsonx TextChatParams and will be ignored: ${config['topK']}`,
+  //   );
+  // }
 
-  watsonxLogger.debug(
-    `Converted Watsonx params: ${JSON.stringify(watsonxParams, null, 2)}`,
-  );
+  // watsonxLogger.debug(
+  //   `Converted Watsonx params: ${JSON.stringify(watsonxParams, null, 2)}`,
+  // );
+
+  const { messages, ...withoutMessages } = watsonxParams;
+  const debug = {
+    messages: messages.slice(2),
+    ...withoutMessages,
+  };
+  watsonxLogger.debug(`Request messages: ${JSON.stringify(debug, null, 2)}`);
 
   return watsonxParams;
 }
